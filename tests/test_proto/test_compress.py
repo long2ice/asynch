@@ -105,3 +105,12 @@ async def test_compressed_block_size(compression):
     assert pos == len(value)
     assert sizes == [1024, 1024, 513]
     assert decompressed == data
+
+
+def test_zstd_decompress_bytearray():
+    """ZSTD decompressor must accept bytearray payloads from BufferedReader."""
+    compressor = get_compressor_cls("zstd")(BufferedWriter())
+    decompressor = get_decompressor_cls(compressor.method_byte)(None, None)
+    payload = b"asynch zstd bytearray roundtrip" * 16
+    compressed = bytearray(compressor.compress_data(bytearray(payload)))
+    assert decompressor.decompress_data(compressed, len(payload)) == payload

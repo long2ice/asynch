@@ -26,4 +26,6 @@ class Decompressor(BaseDecompressor):
     method_byte = CompressionMethodByte.ZSTD
 
     def decompress_data(self, data, uncompressed_size):
-        return _decompress(data)
+        # The third-party `zstd` package (used on Python < 3.14) requires a
+        # read-only bytes-like object and rejects `bytearray` from BufferedReader.
+        return _decompress(bytes(data))
