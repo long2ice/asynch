@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager, suppress
 from asynch.connection import Connection
 from asynch.errors import AsynchPoolError
 from asynch.proto import constants
-from asynch.proto.models.enums import PoolStatus
+from asynch.proto.models.enums import ConnectionStatus, PoolStatus
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,6 @@ class Pool:
         idle_timeout: float | None = None,
         liveness_grace: float = 1.0,
         close_timeout: float | None = 5.0,
-        invalidate_conn_for_mid_query_releases: bool = False,
         **kwargs,
     ):
         if maxsize < 1:
@@ -50,10 +49,6 @@ class Pool:
         # a socket whose peer is gone can otherwise wait indefinitely. None
         # waits forever.
         self._close_timeout = close_timeout
-        # Invalidate connections that were released mid-query instead of
-        # returning them to the pool. Enables stricter lifecycle management
-        # to prevent protocol desynchronization, but changes pool behavior.
-        self._invalidate_conn_for_mid_query_releases = invalidate_conn_for_mid_query_releases
         # connection -> monotonic timestamp of its last release/verification
         self._idle_since: dict[int, float] = {}
         self._connection_kwargs = kwargs
@@ -192,6 +187,8 @@ class Pool:
     async def _is_usable(self, conn: Connection) -> bool:
         """Whether `conn` can be handed out, pinging unless recently verified."""
 
+        if conn.status != ConnectionStatus.opened or conn.is_query_executing:
+            return False
         verified_at = self._idle_since.get(id(conn))
         if verified_at is not None and (time.monotonic() - verified_at) <= self._liveness_grace:
             return True
@@ -300,13 +297,14 @@ class Pool:
             try:
                 yield conn
             finally:
-                if self._invalidate_conn_for_mid_query_releases and conn._is_mid_query():
-                    # The caller left a query half-read (an error or a
-                    # cancelled request), so the connection is out of sync
-                    # with the server and would fail every later checkout.
-                    # Invalidate it before the first await below: waiting for
-                    # the lock can itself be cancelled, and the connection
-                    # must not be reusable even if the release never runs.
+                if conn.is_query_executing:
+                    # The caller left a query half-read (an error, an
+                    # unconsumed streaming result, or a cancelled request), so
+                    # the connection is out of sync with the server and would
+                    # fail every later checkout. Invalidate it before the first
+                    # await below: waiting for the lock can itself be
+                    # cancelled, and the connection must not be reusable even
+                    # if the release never runs.
                     logger.warning("discarding %s: released mid-query", conn)
                     conn.invalidate()
                 async with self._lock:
@@ -349,9 +347,9 @@ class Pool:
         async with self._lock:
             while self._free_connections:
                 conn = self._free_connections.popleft()
-                await conn.close()
+                await self._discard_connection(conn)
             while self._acquired_connections:
                 conn = self._acquired_connections.popleft()
-                await conn.close()
+                await self._discard_connection(conn)
             self._opened = False
             self._closed = True

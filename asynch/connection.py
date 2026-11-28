@@ -164,7 +164,7 @@ class Connection:
 
         return bool(self._connection.is_query_executing)
 
-    async def close(self, timeout: float | None = None) -> None:
+    async def close(self, timeout: float | None = None) -> None:  # noqa: ASYNC109
         """Close the connection.
 
         The connection is always left closed, even if the graceful disconnect
@@ -273,19 +273,6 @@ class Connection:
 
         return await self._connection.cancel()
 
-    def _is_mid_query(self) -> bool:
-        """Check if a query is currently executing on this connection.
-
-        A connection stuck mid-query is out of sync with the server and
-        cannot be safely reused. Pinging it would write into a stream the
-        server is still answering, corrupting the protocol state.
-
-        :return: True if a query is executing and not yet finished
-        :rtype: bool
-        """
-
-        return self.is_query_executing
-
     async def is_live(self) -> bool:
         """Report whether the connection is still usable.
 
@@ -293,10 +280,14 @@ class Connection:
         that holds a pool of connections wants to discard a dead one, not
         resurrect it in place.
 
-        :return: True if the connection is opened and answers a ping
+        A connection stuck mid-query is reported as not live without sending a
+        PING: writing into a stream the server is still answering would
+        corrupt the protocol state.
+
+        :return: True if the connection is opened, idle, and answers a ping
         """
 
-        if self.status != ConnectionStatus.opened:
+        if self.status != ConnectionStatus.opened or self.is_query_executing:
             return False
         try:
             await self.ping()

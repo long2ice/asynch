@@ -10,6 +10,7 @@ These tests use a fake protocol connection and need no server.
 """
 
 import asyncio
+import time
 
 import pytest
 
@@ -148,12 +149,9 @@ async def test_cancelling_close_still_invalidates_connection():
 async def test_is_live_does_not_ping_a_mid_query_connection():
     conn = _make_connection(is_query_executing=True)
 
-    # is_live() no longer checks mid-query state; use _is_mid_query() instead
-    assert conn._is_mid_query() is True
-    # but is_live() still works if the connection is open
-    assert await conn.is_live() is True
-    # and doesn't ping unnecessarily during the liveness check
-    assert conn._connection.ping_calls == 1  # only the initial ping in is_live()
+    assert conn.is_query_executing is True
+    assert await conn.is_live() is False
+    assert conn._connection.ping_calls == 0
 
 
 async def test_pool_keeps_clean_connection():
@@ -171,7 +169,7 @@ async def test_pool_keeps_clean_connection():
 
 async def test_pool_discards_connection_released_mid_query():
     conn = _make_connection()
-    pool = _make_pool(conn, invalidate_conn_for_mid_query_releases=True)
+    pool = _make_pool(conn)
 
     with pytest.raises(RuntimeError, match="boom"):
         async with pool.connection() as acquired:
@@ -189,7 +187,7 @@ async def test_pool_discards_connection_released_mid_query():
 
 async def test_pool_discards_connection_when_request_is_cancelled_mid_query():
     conn = _make_connection()
-    pool = _make_pool(conn, invalidate_conn_for_mid_query_releases=True)
+    pool = _make_pool(conn)
 
     async def slow_request() -> None:
         async with pool.connection() as acquired:
@@ -208,7 +206,7 @@ async def test_mid_query_connection_is_invalidated_before_waiting_for_the_pool_l
     """A second cancellation while the release waits for the lock must not
     leave the dirty connection reusable."""
     conn = _make_connection()
-    pool = _make_pool(conn, invalidate_conn_for_mid_query_releases=True)
+    pool = _make_pool(conn)
     inside = asyncio.Event()
 
     async def request() -> None:
@@ -246,8 +244,25 @@ async def test_pool_hands_out_a_clean_connection_after_discarding_a_dirty_one():
             acquired._connection.is_query_executing = True
             raise RuntimeError("boom")
 
+    assert dirty.closed
+    assert pool.free_connections == 1
+    assert dirty not in pool._free_connections
+
     async with pool.connection() as acquired:
         assert acquired is clean
+
+
+async def test_pool_skips_mid_query_connection_even_within_liveness_grace():
+    dirty = _make_connection(is_query_executing=True)
+    clean = _make_connection()
+    pool = _make_pool(dirty, clean, liveness_grace=60.0)
+    pool._idle_since[id(dirty)] = time.monotonic()
+
+    async with pool.connection() as acquired:
+        assert acquired is clean
+
+    assert dirty.closed
+    assert dirty._connection.ping_calls == 0
 
 
 async def test_discard_bounds_a_hanging_disconnect():
@@ -261,6 +276,22 @@ async def test_discard_bounds_a_hanging_disconnect():
 
     await asyncio.wait_for(pool._discard_connection(conn), timeout=1)
 
+    assert conn.closed
+
+
+async def test_shutdown_bounds_a_hanging_disconnect():
+    conn = _make_connection()
+    pool = _make_pool(conn, close_timeout=0.01)
+    pool._opened = True
+
+    async def hanging_disconnect() -> None:
+        await asyncio.Event().wait()
+
+    conn._connection.disconnect = hanging_disconnect
+
+    await asyncio.wait_for(pool.shutdown(), timeout=1)
+
+    assert pool.closed
     assert conn.closed
 
 
