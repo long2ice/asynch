@@ -28,22 +28,23 @@ class CompressedBlockWriter(BlockWriter):
         CityHash128 = import_cityhash()
         await self.writer.flush()
 
-        compressed = await self.get_compressed()
-        compressed_size = len(compressed)
-
-        compressed_hash = CityHash128(compressed)
-        await self.raw_writer.write_uint128(compressed_hash)
-
+        # Each compressed block holds at most compress_block_size bytes of
+        # data: the server rejects a block above 256 MiB uncompressed.
+        data = self.compressor.get_value()
         block_size = self.compress_block_size
 
         i = 0
-        while i < compressed_size:
-            await self.raw_writer.write_bytes(compressed[i : i + block_size])
+        while True:
+            compressed = await self.get_compressed(data[i : i + block_size])
+            await self.raw_writer.write_uint128(CityHash128(compressed))
+            await self.raw_writer.write_bytes(compressed)
             i += block_size
+            if i >= len(data):
+                break
 
         await self.raw_writer.flush()
 
-    async def get_compressed(self):
+    async def get_compressed(self, data):
         writer = BufferedWriter()
 
         if self.compressor.method_byte is not None:
@@ -52,7 +53,7 @@ class CompressedBlockWriter(BlockWriter):
         else:
             extra_header_size = 0
 
-        data = await self.compressor.get_compressed_data(extra_header_size)
+        data = await self.compressor.get_compressed_data(data, extra_header_size)
         await writer.write_bytes(data)
 
         return writer.buffer

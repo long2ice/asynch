@@ -56,9 +56,12 @@ class BaseCompressor:
     async def write(self, data: bytearray):
         await self.writer.write_bytes(data)
 
-    async def get_compressed_data(self, extra_header_size: int):
+    def get_value(self) -> bytearray:
         data = self.writer.buffer
         self.writer.buffer = bytearray()
+        return data
+
+    async def get_compressed_data(self, data: bytearray, extra_header_size: int):
         compressed = self.compress_data(data)
         header_size = extra_header_size + 4 + 4  # sizes
         await self.writer.write_uint32(header_size + len(compressed))

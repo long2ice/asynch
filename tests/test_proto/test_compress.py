@@ -1,6 +1,11 @@
+import struct
+
 import pytest
 
 from asynch.connection import Connection
+from asynch.proto.compression import get_compressor_cls, get_decompressor_cls
+from asynch.proto.context import Context
+from asynch.proto.streams.buffered import BufferedWriter
 
 # Compression requires the optional clickhouse-cityhash extra, which does not
 # build on free-threaded CPython yet.
@@ -66,3 +71,37 @@ async def test_compressed_insert_roundtrip(config, compression):
                 )
             finally:
                 await cursor.execute("DROP TABLE IF EXISTS test.compressed_insert")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("compression", ["lz4", "lz4hc", "zstd"])
+async def test_compressed_block_size(compression):
+    """Each compressed block holds at most compress_block_size bytes of data.
+
+    The server rejects a compressed block above 256 MiB of data.
+    """
+    from asynch.proto.streams.compressed import CompressedBlockWriter
+
+    raw_writer = BufferedWriter()
+    compressor = get_compressor_cls(compression)(BufferedWriter())
+    block_writer = CompressedBlockWriter(None, raw_writer, Context(), compressor, 1024)
+    data = bytes(range(256)) * 10 + b"x"
+    await block_writer.writer.write_bytes(data)
+    await block_writer.finalize()
+
+    # Checksum (16 bytes), method (1 byte), compressed size with the method
+    # and both sizes (4 bytes), data size (4 bytes), compressed data.
+    value = bytes(raw_writer.buffer)
+    sizes = []
+    decompressed = b""
+    pos = 0
+    while pos < len(value):
+        compressed_size, size = struct.unpack_from("<II", value, pos + 17)
+        decompressor = get_decompressor_cls(value[pos + 16])(None, None)
+        payload = value[pos + 25 : pos + 16 + compressed_size]
+        decompressed += decompressor.decompress_data(payload, size)
+        sizes.append(size)
+        pos += 16 + compressed_size
+    assert pos == len(value)
+    assert sizes == [1024, 1024, 513]
+    assert decompressed == data
