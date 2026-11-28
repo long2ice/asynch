@@ -127,11 +127,12 @@ PATCHES: list[tuple[str, str, str, str]] = [
             "    # Resolved (host, port) candidates, including alt_hosts; the port\n"
             "    # is filled in from the scheme when the caller did not give one.\n"
             "    hosts: list[tuple[str, int]]\n"
+            "    writer: Any\n"
+            "    is_query_executing: bool\n"
         ),
         (
             "stubgen-pyx does not emit instance attributes assigned in a "
-            "plain-class __init__; the facade Connection reads this one back "
-            "to report its effective port"
+            "plain-class __init__; the facade Connection reads these directly"
         ),
     ),
     (

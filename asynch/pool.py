@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager, suppress
 from asynch.connection import Connection
 from asynch.errors import AsynchPoolError
 from asynch.proto import constants
-from asynch.proto.models.enums import PoolStatus
+from asynch.proto.models.enums import ConnectionStatus, PoolStatus
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +22,7 @@ class Pool:
         maxsize: int = constants.POOL_MAX_SIZE,
         idle_timeout: float | None = None,
         liveness_grace: float = 1.0,
+        close_timeout: float | None = 5.0,
         **kwargs,
     ):
         if maxsize < 1:
@@ -32,6 +33,8 @@ class Pool:
             raise ValueError("minsize is greater than maxsize")
         if idle_timeout is not None and idle_timeout <= 0:
             raise ValueError("idle_timeout is expected to be greater than zero")
+        if close_timeout is not None and close_timeout <= 0:
+            raise ValueError("close_timeout is expected to be greater than zero")
         self._maxsize = maxsize
         self._minsize = minsize
         # Reap connections idle for longer than this, down to minsize. None
@@ -42,6 +45,10 @@ class Pool:
         # checkout otherwise costs two PING round-trips (acquire and release),
         # which is invisible locally but is two extra RTTs in production.
         self._liveness_grace = liveness_grace
+        # Bound on the graceful disconnect of a discarded connection: closing
+        # a socket whose peer is gone can otherwise wait indefinitely. None
+        # waits forever.
+        self._close_timeout = close_timeout
         # connection -> monotonic timestamp of its last release/verification
         self._idle_since: dict[int, float] = {}
         self._connection_kwargs = kwargs
@@ -175,11 +182,13 @@ class Pool:
         logger.debug("discarding %s from %s", conn, self)
         self._idle_since.pop(id(conn), None)
         with suppress(Exception):
-            await conn.close()
+            await conn.close(timeout=self._close_timeout)
 
     async def _is_usable(self, conn: Connection) -> bool:
         """Whether `conn` can be handed out, pinging unless recently verified."""
 
+        if conn.status != ConnectionStatus.opened or conn.is_query_executing:
+            return False
         verified_at = self._idle_since.get(id(conn))
         if verified_at is not None and (time.monotonic() - verified_at) <= self._liveness_grace:
             return True
@@ -288,6 +297,16 @@ class Pool:
             try:
                 yield conn
             finally:
+                if conn.is_query_executing:
+                    # The caller left a query half-read (an error, an
+                    # unconsumed streaming result, or a cancelled request), so
+                    # the connection is out of sync with the server and would
+                    # fail every later checkout. Invalidate it before the first
+                    # await below: waiting for the lock can itself be
+                    # cancelled, and the connection must not be reusable even
+                    # if the release never runs.
+                    logger.warning("discarding %s: released mid-query", conn)
+                    conn.invalidate()
                 async with self._lock:
                     try:
                         await self._release_connection(conn)
@@ -328,9 +347,9 @@ class Pool:
         async with self._lock:
             while self._free_connections:
                 conn = self._free_connections.popleft()
-                await conn.close()
+                await self._discard_connection(conn)
             while self._acquired_connections:
                 conn = self._acquired_connections.popleft()
-                await conn.close()
+                await self._discard_connection(conn)
             self._opened = False
             self._closed = True

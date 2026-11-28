@@ -20,6 +20,8 @@ class Connection:
     # Resolved (host, port) candidates, including alt_hosts; the port
     # is filled in from the scheme when the caller did not give one.
     hosts: list[tuple[str, int]]
+    writer: Any
+    is_query_executing: bool
     log_priorities = (
         "Unknown",
         "Fatal",
