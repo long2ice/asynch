@@ -175,6 +175,7 @@ class QueryInfo:
         self.profile_info = BlockStreamProfileInfo(reader)
         self.progress = Progress(reader)
         self.elapsed = 0
+        self.profile_events = {}
 
     def store_profile(self, profile_info):
         self.profile_info = profile_info
@@ -187,3 +188,17 @@ class QueryInfo:
 
     def store_elapsed(self, elapsed):
         self.elapsed = elapsed
+
+    def store_profile_events(self, block):
+        """Add one ProfileEvents packet to the query's per-event totals"""
+        names = [name for name, _ in block.columns_with_types]
+        for row in block.get_rows():
+            event = dict(zip(names, row))
+            # thread_id 0 rows are the query-wide totals; per-thread rows would count the same work twice
+            if event["thread_id"]:
+                continue
+            name, value = event["name"], event["value"]
+            if event["type"] == "gauge":
+                self.profile_events[name] = max(value, self.profile_events.get(name, value))
+            else:
+                self.profile_events[name] = self.profile_events.get(name, 0) + value

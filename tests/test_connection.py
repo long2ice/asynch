@@ -1,6 +1,7 @@
 import asyncio
 import ssl
 import time
+from uuid import uuid4
 
 import pytest
 
@@ -284,6 +285,49 @@ async def test_connection_survives_server_exception(conn):
     async with conn.cursor() as cursor:
         await cursor.execute("SELECT 42")
         assert await cursor.fetchone() == (42,)
+
+
+@pytest.mark.asyncio
+async def test_last_query_profile_events_match_query_log(conn):
+    """The ProfileEvents totals on last_query are the ones the server logs for the query"""
+    query_id = str(uuid4())
+    async with conn.cursor() as cursor:
+        await cursor.execute("INSERT INTO test.asynch (id) SELECT number FROM numbers(100000)")
+        cursor.set_query_id(query_id)
+        await cursor.execute("SELECT id % 7, count() FROM test.asynch GROUP BY id % 7")
+        await cursor.fetchall()
+    events = conn.last_query.profile_events
+
+    events_to_compare = ("SelectedRows", "SelectedMarks", "SelectedParts", "ReadCompressedBytes")
+    async with conn.cursor() as cursor:
+        await cursor.execute("SYSTEM FLUSH LOGS")
+        await cursor.execute(
+            "SELECT "
+            + ", ".join(f"ProfileEvents['{name}']" for name in events_to_compare)
+            + " FROM system.query_log WHERE query_id = %(query_id)s AND type = 'QueryFinish'",
+            {"query_id": query_id},
+        )
+        logged = await cursor.fetchone()
+
+    assert events["SelectedRows"] == 100000
+    assert tuple(events.get(name, 0) for name in events_to_compare) == logged
+    assert events["MemoryTrackerPeakUsage"] > 0
+
+
+@pytest.mark.asyncio
+async def test_last_query_keeps_profile_events_of_a_timed_out_query(conn):
+    """A query stopped by max_execution_time still reports the events it sent before the error"""
+    from asynch.errors import ServerException
+
+    async with conn.cursor() as cursor:
+        with pytest.raises(ServerException) as exc_info:
+            await cursor.execute(
+                "SELECT count() FROM numbers(100000000000) WHERE sipHash64(number) % 3 = 7"
+                " SETTINGS max_execution_time = 1"
+            )
+
+    assert exc_info.value.code == 159
+    assert conn.last_query.profile_events["OSCPUVirtualTimeMicroseconds"] > 0
 
 
 @pytest.mark.asyncio

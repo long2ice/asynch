@@ -89,8 +89,11 @@ class Connection:
         """Statistics for the most recent query on this connection.
 
         Exposes what the server reported while the query ran: `elapsed`
-        seconds, a `progress` counter (rows/bytes read) and `profile_info`
-        (including `rows_before_limit`). None before the first query.
+        seconds, a `progress` counter (rows/bytes read), `profile_info`
+        (including `rows_before_limit`) and `profile_events`, the server's
+        ProfileEvents totals by name (counters summed, gauges such as
+        `MemoryTrackerPeakUsage` at their highest). A query that fails keeps
+        the events received before the error. None before the first query.
 
         :return: the QueryInfo of the last executed query, if any
         """
