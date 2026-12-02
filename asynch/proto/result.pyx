@@ -194,7 +194,9 @@ class QueryInfo:
         names = [name for name, _ in block.columns_with_types]
         for row in block.get_rows():
             event = dict(zip(names, row))
-            # thread_id 0 rows are the query-wide totals; per-thread rows would count the same work twice
+            # Each row is one counter for one server thread, except rows with thread_id 0, which
+            # hold the total for the whole query. Only the total rows are counted, so that if the
+            # server also sends the per-thread rows, the same work isn't counted twice.
             if event["thread_id"]:
                 continue
             name, value = event["name"], event["value"]
