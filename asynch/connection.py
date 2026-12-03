@@ -93,7 +93,9 @@ class Connection:
         (including `rows_before_limit`) and `profile_events`, the server's
         ProfileEvents totals by name (counters summed, gauges such as
         `MemoryTrackerPeakUsage` at their highest). A query that fails keeps
-        the events received before the error. None before the first query.
+        the events received before the error, and `profile_events` is None
+        when the server sent counters this driver couldn't read. None before
+        the first query.
 
         :return: the QueryInfo of the last executed query, if any
         """
