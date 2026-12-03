@@ -5,8 +5,12 @@
 # from multiple threads under free-threaded CPython. This does NOT make a
 # single result/progress object safe to share between threads.
 
+import logging
+
 from asynch.proto.block import BlockStreamProfileInfo
 from asynch.proto.progress import Progress
+
+logger = logging.getLogger(__name__)
 
 
 class QueryResult:
@@ -175,6 +179,7 @@ class QueryInfo:
         self.profile_info = BlockStreamProfileInfo(reader)
         self.progress = Progress(reader)
         self.elapsed = 0
+        self.profile_events = {}
 
     def store_profile(self, profile_info):
         self.profile_info = profile_info
@@ -187,3 +192,36 @@ class QueryInfo:
 
     def store_elapsed(self, elapsed):
         self.elapsed = elapsed
+
+    def store_profile_events(self, block):
+        """Add one ProfileEvents packet to the query's per-event totals"""
+        if self.profile_events is None:
+            return
+        try:
+            names = [name for name, _ in block.columns_with_types]
+            thread_col, type_col, name_col, value_col = (
+                names.index(column) for column in ("thread_id", "type", "name", "value")
+            )
+            totals = dict(self.profile_events)
+            for row in block.get_rows():
+                # Each row is one counter for one server thread, except rows with thread_id 0, which
+                # hold the total for the whole query. Only the total rows are counted, so that if the
+                # server also sends the per-thread rows, the same work isn't counted twice.
+                if row[thread_col]:
+                    continue
+                kind, name, value = row[type_col], row[name_col], row[value_col]
+                if kind == "increment":
+                    totals[name] = totals.get(name, 0) + value
+                elif kind == "gauge":
+                    totals[name] = max(value, totals.get(name, value))
+                # A kind of counter this code doesn't know is skipped, so it can't be added up the wrong way
+        except Exception:
+            # These counters are only diagnostics, so a packet this code can't read must never fail
+            # the query. Totals that are missing a packet would be wrong, so the query reports none.
+            logger.warning(
+                "Couldn't read a ProfileEvents packet; this query reports no profile events",
+                exc_info=True,
+            )
+            self.profile_events = None
+            return
+        self.profile_events = totals
