@@ -2,6 +2,44 @@
 
 ## 0.4
 
+### 0.4.1
+
+#### New
+
+- `Connection.last_query.profile_events` now exposes the ClickHouse
+  `ProfileEvents` streamed for each query (`dict[str, int]`: counters summed,
+  gauges such as `MemoryTrackerPeakUsage` kept at their highest, query-wide
+  `thread_id = 0` totals only). Failed or timed-out queries retain events
+  received before the error, and `strings_as_bytes=True` still produces `str`
+  keys (#170 by @pranavanba)
+- `Connection.is_query_executing`, `Connection.invalidate()`,
+  `Connection.close(timeout=...)`, and `Pool(close_timeout=5.0)` bound graceful
+  disconnects on dead sockets and let callers forcibly tear down stuck
+  connections (#166 by @danhogue)
+
+#### Fixes
+
+- Split compressed blocks into frames of at most `compress_block_size` bytes
+  uncompressed (1 MiB default) instead of sending an entire `INSERT` block as
+  one compressed block, fixing `Too large size_decompressed` rejections on
+  ClickHouse 26.12+ (#167 by @groeneai)
+- Discard pooled connections released mid-query (invalidated synchronously
+  before awaiting the pool lock), avoid sending `PING` to mid-query connections
+  in `Connection.is_live()`, guard `Pool._is_usable()` within `liveness_grace`,
+  and apply `close_timeout` in `Pool.shutdown()` (#166 by @danhogue)
+- Convert `bytearray` payloads to `bytes` in ZSTD `Decompressor.decompress_data`,
+  fixing ZSTD response decoding with the third-party `zstd` package on
+  Python < 3.14
+
+#### Packaging & toolchain
+
+- Added Python 3.15 support and prebuilt binary wheels (Linux x86_64/arm64,
+  Windows, macOS Intel/ARM) via `cibuildwheel` 4.3.5; Python 3.15 added to the
+  CI matrix (#168)
+- Updated GitHub Actions (`checkout@v7`, `setup-python@v7`, `setup-uv@v10.4.0`,
+  `upload-artifact@v7`, `download-artifact@v8`, `cibuildwheel@v4.3.5`) and
+  explicitly skip free-threaded wheels (`cp*t-*`)
+
 ### 0.4.0
 
 Major internal refactor: the protocol hot path is now compiled with Cython,
