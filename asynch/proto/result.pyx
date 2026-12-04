@@ -195,7 +195,7 @@ class QueryInfo:
 
     def store_profile_events(self, block):
         """Add one ProfileEvents packet to the query's per-event totals"""
-        if self.profile_events is None:
+        if self.profile_events is None or not block.columns_with_types:
             return
         try:
             names = [name for name, _ in block.columns_with_types]
@@ -210,6 +210,8 @@ class QueryInfo:
                 if row[thread_col]:
                     continue
                 kind, name, value = row[type_col], row[name_col], row[value_col]
+                if isinstance(name, bytes):
+                    name = name.decode()
                 if kind == "increment":
                     totals[name] = totals.get(name, 0) + value
                 elif kind == "gauge":

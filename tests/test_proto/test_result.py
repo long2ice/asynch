@@ -64,3 +64,18 @@ def test_an_unreadable_packet_drops_the_querys_profile_events_without_raising():
     info.store_profile_events(_packet([("h", 0, 0, "increment", "SelectedRows", 5)]))
 
     assert info.profile_events is None
+
+
+def test_profile_events_decode_bytes_names_and_ignore_empty_blocks():
+    info = QueryInfo(None)
+    info.store_profile_events(
+        _packet(
+            [
+                (b"h", 0, 0, "increment", b"SelectedRows", 10),
+                (b"h", 0, 0, "gauge", b"MemoryTrackerPeakUsage", 64),
+            ]
+        )
+    )
+    info.store_profile_events(_packet([], []))
+
+    assert info.profile_events == {"SelectedRows": 10, "MemoryTrackerPeakUsage": 64}
