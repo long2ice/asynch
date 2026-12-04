@@ -463,6 +463,10 @@ class Connection:
             self.last_query.store_profile(packet.profile_info)
             return True
 
+        elif packet.type == ServerPacket.PROFILE_EVENTS:
+            self.last_query.store_profile_events(packet.block)
+            return True
+
         else:
             return True
 
