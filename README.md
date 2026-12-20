@@ -1,7 +1,7 @@
 # asynch
 
 ![pypi](https://img.shields.io/pypi/v/asynch.svg?style=flat)
-![license](https://img.shields.io/github/license/long2ice/asynch)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/long2ice/asynch/blob/dev/LICENSE)
 ![workflows](https://github.com/long2ice/asynch/workflows/pypi/badge.svg)
 ![workflows](https://github.com/long2ice/asynch/workflows/ci/badge.svg)
 
@@ -379,4 +379,4 @@ source needs a C compiler and Cython (wheels from PyPI do not).
 
 ## License
 
-This project is licensed under the [Apache-2.0](https://github.com/long2ice/asynch/blob/master/LICENSE) License.
+This project is licensed under the [MITNC-1.0](https://github.com/long2ice/asynch/blob/dev/LICENSE) License.
