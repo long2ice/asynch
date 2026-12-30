@@ -9,7 +9,7 @@ description = "An asyncio driver for ClickHouse with native TCP support"
 authors = [
     {name = "long2ice",email = "long2ice@gmail.com"}
 ]
-license = "LicenseRef-MITNC-1.0"
+license = "LicenseRef-MITNC-1.1"
 license-files = ["LICENSE"]
 readme = "README.md"
 keywords = ["asyncio", "clickhouse", "python", "driver"]
