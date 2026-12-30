@@ -2,6 +2,22 @@
 
 ## 0.4
 
+### 0.4.2
+
+#### Security & Fixes
+
+- Prefix top-level negative numeric parameters with a leading space in
+  `escape_param()` so substituting a negative value immediately after a `-`
+  operator (for example `WHERE x > 10-%(p1)s AND grp = %(p2)s` with `p1 = -1`)
+  renders `10- -1` instead of `10--1`, preventing ClickHouse from parsing `--`
+  as a single-line SQL comment and dropping trailing clauses. Covers `int`,
+  `float` (including `-0.0` and `-inf`), `Decimal`, and negative `Enum` values
+  while preserving ClickHouse `::` casts, `SETTINGS`, and list/tuple formatting
+
+#### Other
+
+- Switched project license to MITNC-1.0
+
 ### 0.4.1
 
 #### New
