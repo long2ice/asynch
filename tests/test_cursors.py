@@ -104,6 +104,25 @@ async def test_dict_cursor(conn: Connection):
         ret = await cursor.fetchall()
         assert ret == [{"2": 2}]
 
+        await cursor.execute("SELECT %(val)s", args={"val": -1})
+        ret = await cursor.fetchall()
+        assert ret == [{"-1": -1}]
+
+
+@pytest.mark.asyncio
+async def test_execute_negative_param_after_minus(conn: Connection):
+    sql = (
+        "SELECT x FROM ("
+        "SELECT 20 AS x, 'team_a' AS grp UNION ALL SELECT 30 AS x, 'team_b' AS grp"
+        ") WHERE x > 10-%(p1)s AND grp = %(p2)s"
+    )
+    async with conn.cursor() as cursor:
+        await cursor.execute(sql, {"p1": 1, "p2": "team_a"})
+        assert await cursor.fetchall() == [(20,)]
+
+        await cursor.execute(sql, {"p1": -1, "p2": "team_a"})
+        assert await cursor.fetchall() == [(20,)]
+
 
 @pytest.mark.asyncio
 async def test_insert_dict(conn: Connection):

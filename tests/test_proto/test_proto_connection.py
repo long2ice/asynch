@@ -118,6 +118,62 @@ async def test_execute_with_multiple_args(proto_conn: ProtoConnection):
     assert ret == [(2, 3)]
 
 
+@pytest.mark.asyncio
+async def test_execute_negative_number_after_minus_does_not_comment_out_query(
+    proto_conn: ProtoConnection,
+):
+    from decimal import Decimal
+    from enum import IntEnum
+
+    class Offset(IntEnum):
+        MINUS_ONE = -1
+
+    sql = (
+        "SELECT x FROM ("
+        "SELECT 20 AS x, 'team_a' AS grp UNION ALL SELECT 30 AS x, 'team_b' AS grp"
+        ") WHERE x > 10-%(p1)s AND grp = %(p2)s"
+    )
+    for negative in (-1, -1.5, -0.0, Decimal("-1"), Decimal("-0"), Offset.MINUS_ONE):
+        ret = await proto_conn.execute(sql, args={"p1": negative, "p2": "team_a"})
+        assert ret == [(20,)]
+
+    # Streaming query path must apply the same escaping.
+    stream = await proto_conn.execute_iter(sql, args={"p1": -1, "p2": "team_a"})
+    assert [row async for row in stream] == [(20,)]
+
+    # Unary minus immediately before a negative placeholder.
+    unary_sql = (
+        "SELECT x FROM ("
+        "SELECT 1 AS x, 'team_a' AS grp UNION ALL SELECT 2 AS x, 'team_b' AS grp"
+        ") WHERE x = -%(p1)s AND grp = %(p2)s"
+    )
+    assert await proto_conn.execute(unary_sql, args={"p1": -1, "p2": "team_a"}) == [(1,)]
+
+
+@pytest.mark.asyncio
+async def test_execute_negative_number_preserves_clickhouse_casts_and_settings(
+    proto_conn: ProtoConnection,
+):
+    from decimal import Decimal
+
+    assert await proto_conn.execute("SELECT %(v)s::Int64", args={"v": -1}) == [(-1,)]
+    assert await proto_conn.execute("SELECT %(v)s::Nullable(Int64)", args={"v": -1}) == [(-1,)]
+    assert await proto_conn.execute("SELECT %(v)s::String", args={"v": -1}) == [("-1",)]
+    assert await proto_conn.execute(
+        "SELECT %(v)s::Decimal(10, 2)", args={"v": Decimal("-1.5")}
+    ) == [(Decimal("-1.50"),)]
+    assert await proto_conn.execute("SELECT 10-%(v)s::Int64", args={"v": -1}) == [(11,)]
+    assert await proto_conn.execute("SELECT %(v)s::Array(Int64)", args={"v": [-1, -2]}) == [
+        ([-1, -2],)
+    ]
+    assert await proto_conn.execute("SELECT %(v)s::Tuple(Int64, Int64)", args={"v": (-1, -2)}) == [
+        ((-1, -2),)
+    ]
+    assert await proto_conn.execute(
+        "SELECT 1 SETTINGS max_partitions_to_read = %(v)s", args={"v": -1}
+    ) == [(1,)]
+
+
 @asynccontextmanager
 async def create_table(connection, spec):
     await connection.execute("DROP TABLE IF EXISTS test.test")

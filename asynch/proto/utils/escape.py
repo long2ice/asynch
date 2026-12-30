@@ -18,7 +18,7 @@ escape_chars_map = {
 }
 
 
-def escape_param(item: Any) -> str:
+def _escape_param(item: Any, *, top_level: bool) -> str:
     if item is None:
         return "NULL"
 
@@ -32,19 +32,34 @@ def escape_param(item: Any) -> str:
         return "'{}'".format("".join(escape_chars_map.get(c, c) for c in item))
 
     elif isinstance(item, list):
-        return "[{}]".format(", ".join(escape_param(x) for x in item))
+        return "[{}]".format(", ".join(_escape_param(x, top_level=False) for x in item))
 
     elif isinstance(item, tuple):
-        return "({})".format(", ".join(escape_param(x) for x in item))
+        return "({})".format(", ".join(_escape_param(x, top_level=False) for x in item))
 
     elif isinstance(item, Enum):
-        return escape_param(item.value)
+        return _escape_param(item.value, top_level=top_level)
 
     elif isinstance(item, UUID):
         return f"'{str(item)}'"
 
     else:
-        return str(item)
+        value = str(item)
+        # Prefix a leading space before a leading '-' so substituting a
+        # negative numeric parameter immediately after '-' (e.g. `10-%(p)s`
+        # or `-%(p)s`) yields `- -1` instead of `--1`, which ClickHouse
+        # would otherwise lex as a single-line SQL comment. A leading space
+        # is used instead of parentheses `(-1)` because ClickHouse's `::`
+        # cast operator parses `(-1)::Int64` as `CAST('(-1)', 'Int64')`
+        # (failing or silently yielding NULL / '(-1)') and `SETTINGS k = (-1)`
+        # is a syntax error.
+        if top_level and value.startswith("-"):
+            return f" {value}"
+        return value
+
+
+def escape_param(item: Any) -> str:
+    return _escape_param(item, top_level=True)
 
 
 def escape_params(params: Mapping[str, Any]) -> dict[str, str]:
