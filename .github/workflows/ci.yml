@@ -31,14 +31,13 @@ jobs:
         image: clickhouse/clickhouse-server:latest
         ports:
           - 9000:9000
+          - 8123:8123
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
-        options: >-
-          --ulimit nofile=262144:262144
-          --health-cmd "clickhouse-client --query 'SELECT 1'"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+        # clickhouse/clickhouse-server 26.12+ is distroless (no /bin/sh), so
+        # Docker's shell-wrapped --health-cmd always fails; readiness is
+        # checked from the host via /ping below instead.
+        options: --ulimit nofile=262144:262144
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +48,16 @@ jobs:
         with:
           python-version: "${{ matrix.python-version }}"
       - uses: astral-sh/setup-uv@v10.4.0
+      - name: Wait for ClickHouse
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8123/ping; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "ClickHouse did not become ready in time" >&2
+          exit 1
       - run: uv run make test
 
   # ClickHouse server versions are orthogonal to Python versions, so LTS server
@@ -60,14 +69,10 @@ jobs:
         image: clickhouse/clickhouse-server:${{ matrix.clickhouse-version }}
         ports:
           - 9000:9000
+          - 8123:8123
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
-        options: >-
-          --ulimit nofile=262144:262144
-          --health-cmd "clickhouse-client --query 'SELECT 1'"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+        options: --ulimit nofile=262144:262144
     strategy:
       fail-fast: false
       matrix:
@@ -79,4 +84,14 @@ jobs:
         with:
           python-version: "${{ matrix.python-version }}"
       - uses: astral-sh/setup-uv@v10.4.0
+      - name: Wait for ClickHouse
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8123/ping; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "ClickHouse did not become ready in time" >&2
+          exit 1
       - run: uv run make test
